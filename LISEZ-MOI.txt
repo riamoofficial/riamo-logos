@@ -1,0 +1,10 @@
+PROJET RIAMO LOGOS (site statique)
+
+- site.json : nom, adresse, liens bot Telegram / application / GitHub (a remplir)
+- logos.json : la liste des logos (une entree = une page Google lisible)
+- build.py : fabrique le site dans le dossier dist/  ->  python3 build.py
+- static/ : style et icone
+
+Cloudflare Pages (depuis GitHub) :
+  Build command : python3 build.py
+  Build output directory : dist

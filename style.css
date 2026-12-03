@@ -28,3 +28,12 @@ footer{max-width:960px;margin:24px auto;padding:16px;border-top:1px solid #e5e7e
 .social{display:flex;flex-wrap:wrap;align-items:center;gap:8px;margin:10px 0}
 .soc{display:inline-block;padding:6px 12px;border:1px solid #cbd5e1;border-radius:999px;background:#fff;color:#0b1f3a;text-decoration:none;font-size:.9rem;font-weight:600}
 .soc:hover{background:#0b1f3a;color:#fff}
+.cats{columns:2;list-style:none;padding:0}
+.cats li{padding:4px 0}
+.card img{aspect-ratio:1/1;object-fit:contain}
+.az{columns:2;list-style:none;padding:0;margin:0}
+.az li{padding:3px 0}
+.az-block h2{margin:1em 0 .3em}
+.pager{display:flex;justify-content:space-between;align-items:center;margin:14px 0}
+.search{display:flex;gap:8px;margin:10px 0}
+.search input{flex:1}

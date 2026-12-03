@@ -1,37 +1,97 @@
 #!/usr/bin/env python3
 """Génère le site statique Riamo Logos dans le dossier dist/.
 
-Utilisation :  python3 build.py
-Aucun module à installer. Chaque logo reçoit sa propre page HTML
-(lisible par Google sans JavaScript), plus sitemap.xml et robots.txt.
+Utilisation :
+    python3 import_logos.py    (télécharge les logos dans imported/)
+    python3 build.py           (fabrique le site dans dist/)
+
+Chaque logo reçoit sa propre page HTML (lisible par Google sans JavaScript).
+Catégories paginées, page « Tous les logos » avec recherche, sitemap.xml,
+robots.txt. Aucun module à installer.
 """
 import json
 import math
 import shutil
 import sys
+from collections import Counter
 from html import escape
 from pathlib import Path
+from urllib.parse import urlparse
 
 ROOT = Path(__file__).resolve().parent
 DIST = ROOT / "dist"
+PAGE_SIZE = 120          # logos par page de catégorie
 
 site = json.loads((ROOT / "site.json").read_text(encoding="utf-8"))
-logos = json.loads((ROOT / "logos.json").read_text(encoding="utf-8"))
-
 DOMAIN = site["domain"].rstrip("/")
 NAME = site["name"]
 SOCIAL = site.get("social", {})
-_vb = (ROOT / "logo-wordmark-blanc.svg").read_text(encoding="utf-8")
-BRAND_W = round(float(__import__("re").search(r'viewBox="0 0 ([\d.]+) 64"', _vb).group(1)) * 38 / 64)
+
+SOURCES = {
+    "svgl": ("SVGL", "https://svgl.app"),
+    "devicon": ("Devicon", "https://devicon.dev"),
+    "worldvectorlogo": ("Worldvectorlogo", "https://worldvectorlogo.com"),
+}
 
 
 def slugify(text):
-    table = str.maketrans("àâäéèêëîïôöùûüç ", "aaaeeeeiioouuuc-")
-    out = text.lower().translate(table)
+    table = str.maketrans("àâäéèêëîïôöùûüçñ ", "aaaeeeeiioouuucn-")
+    out = str(text).lower().translate(table)
     return "".join(c for c in out if c.isalnum() or c == "-").strip("-")
 
 
-# ---------- Dessin des logos d'exemple (SVG) ----------
+# ---------- Logos : les vôtres (logos.json) + importés (imported/) ----------
+own = json.loads((ROOT / "logos.json").read_text(encoding="utf-8"))
+IMPORTED_JSON = ROOT / "imported" / "logos_imported.json"
+imported = json.loads(IMPORTED_JSON.read_text(encoding="utf-8")) if IMPORTED_JSON.exists() else []
+
+for it in imported:
+    it["imported"] = True
+    cat = it["category"].lower()
+    cols = ", ".join(it.get("colors") or [])
+    tags = ", ".join(it.get("tags") or [])
+    it["description"] = (
+        f"Téléchargez le logo {it['name']} en SVG gratuitement. Ce logo de la catégorie {cat} "
+        "est un fichier vectoriel : il garde sa netteté à toutes les tailles, de la petite icône au grand format."
+    )
+    extra = []
+    if tags:
+        extra.append(f"Mots-clés : {tags}.")
+    if cols:
+        extra.append(f"Couleurs principales du fichier : {cols}.")
+    it["story"] = " ".join(extra + [
+        "La marque et son logo appartiennent à leur propriétaire. Le fichier est présenté ici à titre "
+        "d'information : consultez la charte graphique officielle de la marque avant tout usage."
+    ])
+
+logos = own + imported
+if not logos:
+    sys.exit("ERREUR : aucun logo. Lancez d'abord  python3 import_logos.py  (ou remplissez logos.json).\n"
+             "Le site actuellement en ligne reste inchangé.")
+
+categories = sorted({l["category"] for l in logos}, key=str.casefold)
+cat_count = Counter(l["category"] for l in logos)
+top_categories = [c for c, _ in cat_count.most_common(6)]
+by_cat = {c: sorted([l for l in logos if l["category"] == c], key=lambda x: x["name"].casefold()) for c in categories}
+used_sources = sorted({l["source"] for l in imported if l.get("source") in SOURCES})
+
+CREDIT = "Les logos de marques appartiennent à leurs propriétaires. Ne publiez que des logos dont vous avez les droits."
+if used_sources:
+    CREDIT += " Fichiers fournis par " + ", ".join(SOURCES[s][0] for s in used_sources) + "."
+
+_vb = (ROOT / "logo-wordmark-blanc.svg").read_text(encoding="utf-8")
+BRAND_W = round(float(__import__("re").search(r'viewBox="0 0 ([\d.]+) 64"', _vb).group(1)) * 38 / 64)
+HAS_OG = (ROOT / "og-image.png").exists()
+HAS_LOGO_PNG = (ROOT / "logo-512.png").exists()
+OG_META = (
+    f'<meta property="og:image" content="{DOMAIN}/og-image.png">\n'
+    '<meta property="og:image:width" content="1200">\n<meta property="og:image:height" content="630">\n'
+    '<meta name="twitter:card" content="summary_large_image">'
+    if HAS_OG else '<meta name="twitter:card" content="summary">'
+)
+
+
+# ---------- Logos dessinés (logos.json avec "shape") ----------
 def shape_svg(shape, fill):
     if shape == "circle":
         return f'<circle cx="100" cy="100" r="80" fill="{fill}"/>'
@@ -66,24 +126,12 @@ def logo_svg(logo):
 
 
 # ---------- Gabarit commun ----------
-categories = sorted({l["category"] for l in logos})
-
-
-HAS_OG = (ROOT / "og-image.png").exists()
-HAS_LOGO_PNG = (ROOT / "logo-512.png").exists()
-OG_META = (
-    f'<meta property="og:image" content="{DOMAIN}/og-image.png">\n'
-    '<meta property="og:image:width" content="1200">\n<meta property="og:image:height" content="630">\n'
-    '<meta name="twitter:card" content="summary_large_image">'
-    if HAS_OG else '<meta name="twitter:card" content="summary">'
-)
-
-
 def layout(title, desc, path, body, extra_head=""):
     url = f"{DOMAIN}{path}"
     cat_links = "".join(
-        f'<a href="/categorie/{slugify(c)}">{escape(c)}</a>' for c in categories
-    )
+        f'<a href="/categorie/{slugify(c)}">{escape(c)}</a>' for c in top_categories
+    ) + ('<a href="/categories">Toutes les catégories</a>' if len(categories) > len(top_categories) else "") \
+        + '<a href="/tous-les-logos">Tous les logos</a>'
     return f"""<!DOCTYPE html>
 <html lang="fr">
 <head>
@@ -112,7 +160,7 @@ def layout(title, desc, path, body, extra_head=""):
 <footer>
   {social_block()}
   <p>{escape(NAME)} · <a href="/">Accueil</a> · <a href="/a-propos">À propos de nous</a> · <a href="/confidentialite">Confidentialité</a> · <a href="/securite-du-compte">Sécurité du compte</a>{footer_links()}</p>
-  <p class="small">Les logos de marques appartiennent à leurs propriétaires. Ne publiez que des logos dont vous avez les droits.</p>
+  <p class="small">{escape(CREDIT)}</p>
 </footer>
 </body>
 </html>
@@ -142,7 +190,7 @@ def footer_links():
 
 def card(logo):
     return (
-        f'<a class="card" href="/logo/{logo["slug"]}">'
+        f'<a class="card item" href="/logo/{logo["slug"]}">'
         f'<img src="/logos/{logo["slug"]}.svg" alt="Logo {escape(logo["name"])}" width="120" height="120" loading="lazy">'
         f'<span>{escape(logo["name"])}</span></a>'
     )
@@ -158,8 +206,7 @@ def breadcrumb_ld(items):
     return (
         '<script type="application/ld+json">'
         '{"@context":"https://schema.org","@type":"BreadcrumbList","itemListElement":['
-        + ",".join(elems)
-        + "]}</script>"
+        + ",".join(elems) + "]}</script>"
     )
 
 
@@ -172,29 +219,44 @@ def write(path, content):
     target.write_text(content, encoding="utf-8")
 
 
+FILTER_JS = """<script>
+/* Recherche facultative : tous les liens existent déjà dans le HTML. */
+var q=document.getElementById('q');
+function filt(){var v=q.value.toLowerCase();
+document.querySelectorAll('.item').forEach(function(c){c.style.display=c.textContent.toLowerCase().indexOf(v)>-1?'':'none';});
+document.querySelectorAll('.az-block').forEach(function(b){var any=b.querySelector('.item:not([style*="none"])');b.style.display=any?'':'none';});}
+q.addEventListener('input',filt);
+var p=new URLSearchParams(location.search).get('q');if(p){q.value=p;filt();}
+</script>"""
+
+
 # ---------- Construction ----------
 def main():
     if DIST.exists():
         shutil.rmtree(DIST)
     DIST.mkdir()
-    shutil.copy(ROOT / "style.css", DIST / "style.css")
-    for fname in ("favicon.svg", "logo.svg", "logo-512.png", "logo-wordmark.svg", "logo-wordmark-blanc.svg", "logo-wordmark.png", "og-image.png"):
-        if (ROOT / fname).exists():  # les PNG sont facultatifs
+    for fname in ("style.css", "favicon.svg", "logo.svg", "logo-512.png", "logo-wordmark-blanc.svg", "og-image.png"):
+        if (ROOT / fname).exists():
             shutil.copy(ROOT / fname, DIST / fname)
 
-    urls = ["/", "/a-propos", "/confidentialite", "/securite-du-compte"]
+    urls = ["/", "/a-propos", "/confidentialite", "/securite-du-compte", "/categories", "/tous-les-logos"]
 
-    # Fichiers SVG
+    # Fichiers SVG des logos
+    (DIST / "logos").mkdir()
     for l in logos:
-        write(f"/logos/{l['slug']}.svg", logo_svg(l))
+        if l.get("imported"):
+            shutil.copy(ROOT / "imported" / "svg" / l["file"], DIST / "logos" / f"{l['slug']}.svg")
+        else:
+            write(f"/logos/{l['slug']}.svg", logo_svg(l))
 
     # Accueil
     cat_blocks = ""
-    for c in categories:
-        items = [l for l in logos if l["category"] == c]
+    for c in top_categories:
+        items = by_cat[c]
+        more = f'<p><a href="/categorie/{slugify(c)}">Voir les {len(items)} logos {escape(c.lower())} →</a></p>' if len(items) > 8 else ""
         cat_blocks += (
             f'<section><h2><a href="/categorie/{slugify(c)}">{escape(c)}</a></h2>'
-            f'<div class="grid">{"".join(card(l) for l in items)}</div></section>'
+            f'<div class="grid">{"".join(card(l) for l in items[:8])}</div>{more}</section>'
         )
     cta = ""
     if site.get("bot_url"):
@@ -203,49 +265,85 @@ def main():
         cta += f'<a class="btn alt" href="{escape(site["app_url"])}" rel="noopener">Voir l\'application</a>'
     home = f"""
 <section class="hero">
-  <h1>{escape(NAME)} : logos à télécharger en SVG</h1>
+  <h1>{escape(NAME)} : {len(logos)} logos à télécharger en SVG</h1>
   <p>{escape(site["description"])}</p>
+  <form class="search" action="/tous-les-logos" method="get">
+    <input name="q" type="search" placeholder="Chercher un logo…" aria-label="Chercher un logo">
+    <button class="btn" type="submit">Chercher</button>
+  </form>
+  <p><a href="/categories">Parcourir les {len(categories)} catégories</a> · <a href="/tous-les-logos">Voir tous les logos</a></p>
   <p>{cta}</p>
   {social_block("Retrouvez-nous")}
-  <input id="q" type="search" placeholder="Filtrer les logos…" aria-label="Filtrer les logos">
 </section>
 {cat_blocks}
-<script>
-/* Amélioration facultative : filtre. Tous les liens existent déjà dans le HTML. */
-var q=document.getElementById('q');
-q.addEventListener('input',function(){{var v=q.value.toLowerCase();
-document.querySelectorAll('.card').forEach(function(c){{
-c.style.display=c.textContent.toLowerCase().indexOf(v)>-1?'':'none';}});}});
-</script>
 """
-    org = ("<script type=\"application/ld+json\">" + json.dumps({"@context": "https://schema.org", "@type": "Organization", "name": NAME, "url": DOMAIN + "/", "logo": DOMAIN + ("/logo-512.png" if HAS_LOGO_PNG else "/logo.svg"), "sameAs": list(SOCIAL.values())}, ensure_ascii=False) + "</script>")
-    write("/index.html", layout(f"{NAME} : logos à télécharger en SVG", site["description"], "/", home, org))
+    org = ("<script type=\"application/ld+json\">" + json.dumps({
+        "@context": "https://schema.org", "@type": "Organization", "name": NAME, "url": DOMAIN + "/",
+        "logo": DOMAIN + ("/logo-512.png" if HAS_LOGO_PNG else "/logo.svg"), "sameAs": list(SOCIAL.values())},
+        ensure_ascii=False) + "</script>")
+    write("/index.html", layout(f"{NAME} : {len(logos)} logos à télécharger en SVG", site["description"], "/", home, org))
 
-    # Catégories
+    # Toutes les catégories
+    cat_list = "".join(
+        f'<li><a href="/categorie/{slugify(c)}">{escape(c)}</a> ({cat_count[c]})</li>' for c in categories
+    )
+    write("/categories", layout(f"Toutes les catégories de logos | {NAME}",
+                                f"Parcourez les {len(categories)} catégories de logos à télécharger en SVG sur {NAME}.",
+                                "/categories",
+                                f'<nav class="crumbs"><a href="/">Accueil</a> › Catégories</nav>'
+                                f'<h1>Toutes les catégories ({len(categories)})</h1><ul class="cats">{cat_list}</ul>'))
+
+    # Pages de catégories (paginées)
     for c in categories:
-        items = [l for l in logos if l["category"] == c]
-        path = f"/categorie/{slugify(c)}"
-        urls.append(path)
-        body = (
-            f'<nav class="crumbs"><a href="/">Accueil</a> › {escape(c)}</nav>'
-            f"<h1>Logos {escape(c.lower())}</h1>"
-            f"<p>{len(items)} logo(s) dans la catégorie {escape(c.lower())}, à télécharger en SVG.</p>"
-            f'<div class="grid">{"".join(card(l) for l in items)}</div>'
-        )
-        ld = breadcrumb_ld([("Accueil", "/"), (c, path)])
-        write(path, layout(f"Logos {c.lower()} à télécharger | {NAME}",
-                           f"Téléchargez {len(items)} logo(s) de la catégorie {c.lower()} en SVG sur {NAME}.",
-                           path, body, ld))
+        items = by_cat[c]
+        slug = slugify(c)
+        pages = max(1, math.ceil(len(items) / PAGE_SIZE))
+        sample = ", ".join(l["name"] for l in items[:5])
+        for p in range(1, pages + 1):
+            path = f"/categorie/{slug}" if p == 1 else f"/categorie/{slug}/page-{p}"
+            if p > 1:
+                urls.append(path)
+            else:
+                urls.append(path)
+            chunk = items[(p - 1) * PAGE_SIZE: p * PAGE_SIZE]
+            prev_path = None if p == 1 else (f"/categorie/{slug}" if p == 2 else f"/categorie/{slug}/page-{p - 1}")
+            next_path = None if p == pages else f"/categorie/{slug}/page-{p + 1}"
+            pager = ""
+            if pages > 1:
+                pager = '<div class="pager">' + (f'<a href="{prev_path}">← Précédent</a>' if prev_path else "<span></span>") \
+                    + f"<span>Page {p} / {pages}</span>" + (f'<a href="{next_path}">Suivant →</a>' if next_path else "<span></span>") + "</div>"
+            body = (
+                f'<nav class="crumbs"><a href="/">Accueil</a> › {escape(c)}</nav>'
+                f"<h1>Logos {escape(c.lower())}{'' if p == 1 else f' (page {p})'}</h1>"
+                f"<p>{len(items)} logos dans la catégorie {escape(c.lower())}, à télécharger en SVG. Parmi eux : {escape(sample)}.</p>"
+                f'{pager}<div class="grid">{"".join(card(l) for l in chunk)}</div>{pager}'
+            )
+            title = f"Logos {c.lower()} à télécharger" + ("" if p == 1 else f" - page {p}") + f" | {NAME}"
+            write(path, layout(title, f"Téléchargez {len(items)} logos de la catégorie {c.lower()} en SVG sur {NAME} : {sample}…"[:300],
+                               path, body, breadcrumb_ld([("Accueil", "/"), (c, f"/categorie/{slug}")])))
 
     # Pages logo
     for l in logos:
         path = f"/logo/{l['slug']}"
         urls.append(path)
-        related = [x for x in logos if x["category"] == l["category"] and x["slug"] != l["slug"]]
+        same = by_cat[l["category"]]
+        idx = next(i for i, x in enumerate(same) if x["slug"] == l["slug"])
+        related = [same[(idx + k) % len(same)] for k in range(1, min(6, len(same) - 1) + 1)]
         if len(related) < 3:
-            related += [x for x in logos if x["category"] != l["category"]][: 3 - len(related)]
+            related += [x for x in logos if x["category"] != l["category"] and x["slug"] != l["slug"]][: 3 - len(related)]
+        cols = ", ".join(l.get("colors") or []) or "—"
+        rows = f'<tr><th>Couleurs</th><td>{escape(cols)}</td></tr>'
+        if l.get("tags"):
+            rows += f'<tr><th>Mots-clés</th><td>{escape(", ".join(l["tags"]))}</td></tr>'
+        if l.get("website"):
+            host = urlparse(l["website"]).netloc.replace("www.", "")
+            rows += f'<tr><th>Site officiel</th><td><a href="{escape(l["website"])}" rel="nofollow noopener" target="_blank">{escape(host)}</a></td></tr>'
+        if l.get("source") in SOURCES:
+            sname, surl = SOURCES[l["source"]]
+            rows += f'<tr><th>Source du fichier</th><td><a href="{surl}" rel="nofollow noopener" target="_blank">{sname}</a></td></tr>'
+        cat_slug = slugify(l["category"])
         body = f"""
-<nav class="crumbs"><a href="/">Accueil</a> › <a href="/categorie/{slugify(l["category"])}">{escape(l["category"])}</a> › {escape(l["name"])}</nav>
+<nav class="crumbs"><a href="/">Accueil</a> › <a href="/categorie/{cat_slug}">{escape(l["category"])}</a> › {escape(l["name"])}</nav>
 <h1>Logo {escape(l["name"])} : télécharger en SVG</h1>
 <div class="logo-box"><img src="/logos/{l["slug"]}.svg" alt="Logo {escape(l["name"])}" width="240" height="240"></div>
 <p><a class="btn" href="/logos/{l["slug"]}.svg" download="{l["slug"]}.svg">Télécharger le SVG</a></p>
@@ -255,19 +353,50 @@ c.style.display=c.textContent.toLowerCase().indexOf(v)>-1?'':'none';}});}});
 <h2>Informations</h2>
 <table>
 <tr><th>Marque</th><td>{escape(l["name"])}</td></tr>
-<tr><th>Catégorie</th><td><a href="/categorie/{slugify(l["category"])}">{escape(l["category"])}</a></td></tr>
-<tr><th>Couleurs</th><td>{escape(l["colors"][0])} et {escape(l["colors"][1])}</td></tr>
+<tr><th>Catégorie</th><td><a href="/categorie/{cat_slug}">{escape(l["category"])}</a></td></tr>
+{rows}
 <tr><th>Format</th><td>SVG (vectoriel, sans perte de qualité)</td></tr>
 </table>
 <h2>Logos similaires</h2>
-<div class="grid">{"".join(card(x) for x in related[:3])}</div>
+<div class="grid">{"".join(card(x) for x in related)}</div>
 """
-        ld = breadcrumb_ld([("Accueil", "/"), (l["category"], f"/categorie/{slugify(l['category'])}"), (l["name"], path)])
-        write(path, layout(f"Logo {l['name']} : télécharger en SVG | {NAME}",
-                           f"Téléchargez le logo {l['name']} ({l['category'].lower()}) en SVG. {l['description']}"[:300],
-                           path, body, ld))
+        meta = f"Téléchargez le logo {l['name']} ({l['category'].lower()}) en SVG gratuitement : fichier vectoriel net à toutes les tailles."
+        write(path, layout(f"Logo {l['name']} : télécharger en SVG | {NAME}", meta, path, body,
+                           breadcrumb_ld([("Accueil", "/"), (l["category"], f"/categorie/{cat_slug}"), (l["name"], path)])))
 
-    # À propos + 404
+    # Tous les logos (liste compacte si beaucoup de logos) + recherche
+    all_sorted = sorted(logos, key=lambda x: x["name"].casefold())
+    if len(all_sorted) > 300:
+        blocks, cur, letter = [], [], None
+        for l in all_sorted:
+            first = slugify(l["name"])[:1].upper() or "#"
+            first = first if first.isalpha() else "#"
+            if first != letter:
+                if cur:
+                    blocks.append((letter, cur))
+                letter, cur = first, []
+            cur.append(l)
+        blocks.append((letter, cur))
+        listing = "".join(
+            f'<section class="az-block"><h2>{lt}</h2><ul class="az">'
+            + "".join(f'<li class="item"><a href="/logo/{x["slug"]}">{escape(x["name"])}</a></li>' for x in grp)
+            + "</ul></section>" for lt, grp in blocks)
+    else:
+        listing = f'<div class="grid">{"".join(card(l) for l in all_sorted)}</div>'
+    all_body = f"""<nav class="crumbs"><a href="/">Accueil</a> › Tous les logos</nav>
+<h1>Tous les logos ({len(logos)})</h1>
+<input id="q" type="search" placeholder="Chercher un logo…" aria-label="Chercher un logo">
+<div style="margin-top:12px">{listing}</div>
+{FILTER_JS}"""
+    write("/tous-les-logos", layout(f"Tous les logos à télécharger en SVG | {NAME}",
+                                    f"La liste complète des {len(logos)} logos à télécharger en SVG sur {NAME}, avec recherche.",
+                                    "/tous-les-logos", all_body))
+
+    # À propos
+    src_txt = ""
+    if used_sources:
+        src_txt = "<h2>Sources des fichiers</h2><p>Les fichiers de logos proviennent de bibliothèques ouvertes : " + ", ".join(
+            f'<a href="{SOURCES[s][1]}" rel="nofollow noopener" target="_blank">{SOURCES[s][0]}</a>' for s in used_sources) + ".</p>"
     about = f"""
 <nav class="crumbs"><a href="/">Accueil</a> › À propos de nous</nav>
 <h1>À propos de nous</h1>
@@ -276,10 +405,11 @@ c.style.display=c.textContent.toLowerCase().indexOf(v)>-1?'':'none';}});}});
 <p>Rendre les logos faciles à trouver et à télécharger, dans un format vectoriel (SVG) qui garde sa qualité à toutes les tailles.</p>
 <h2>Ce que nous proposons</h2>
 <ul>
-<li>Un site web avec des logos classés par catégorie.</li>
+<li>Un site web avec des logos classés par catégorie et une recherche.</li>
 <li>Une application et un bot Telegram pour retrouver les logos plus vite.</li>
 <li>Des chaînes et comptes sur les réseaux sociaux pour suivre les nouveautés.</li>
 </ul>
+{src_txt}
 {social_block("Contact et réseaux")}
 <h2>Droits et retrait</h2>
 <p>Les marques et logos cités appartiennent à leurs propriétaires respectifs. Si vous êtes titulaire des droits d'un logo et souhaitez son retrait ou une correction, contactez-nous via l'un de nos comptes ci-dessus : nous traitons chaque demande rapidement.</p>
@@ -293,7 +423,7 @@ c.style.display=c.textContent.toLowerCase().indexOf(v)>-1?'':'none';}});}});
 <p class="small">Dernière mise à jour : 2 décembre 2026</p>
 <p>Cette page explique quelles informations {escape(NAME)} peut traiter, pourquoi, et comment exercer vos droits.</p>
 <h2>1. Données que nous collectons</h2>
-<p>Le site ne demande ni inscription, ni formulaire, ni mot de passe. Nous ne collectons donc pas directement de données personnelles (nom, e-mail, téléphone) lorsque vous consultez ou téléchargez un logo.</p>
+<p>Le site ne demande ni inscription, ni formulaire, ni mot de passe. Nous ne collectons donc pas directement de données personnelles (nom, e-mail, téléphone) lorsque vous consultez ou téléchargez un logo. La recherche de logos s'effectue dans votre navigateur.</p>
 <h2>2. Données techniques</h2>
 <p>Notre hébergeur, Cloudflare, enregistre des journaux techniques (adresse IP, type de navigateur, pages demandées, date et heure). Ils servent uniquement au fonctionnement, à la sécurité et à la protection contre les abus du site.</p>
 <h2>3. Cookies et suivi</h2>
@@ -301,7 +431,7 @@ c.style.display=c.textContent.toLowerCase().indexOf(v)>-1?'':'none';}});}});
 <h2>4. Bot Telegram et application</h2>
 <p>Si vous utilisez notre bot Telegram, Telegram traite vos données selon sa propre politique de confidentialité. Nous recevons uniquement les informations nécessaires au service, comme les messages que vous nous envoyez et votre identifiant Telegram. Nous ne vendons ni ne partageons ces données à des fins publicitaires.</p>
 <h2>5. Services et liens externes</h2>
-<p>Le site contient des liens vers YouTube, Instagram, Facebook, Snapchat, TikTok, Telegram et GitHub. Ces services ont leurs propres règles de confidentialité, sur lesquelles nous n'avons pas de contrôle.</p>
+<p>Le site contient des liens vers YouTube, Instagram, Facebook, Snapchat, TikTok, Telegram, GitHub et vers les sites officiels des marques. Ces services ont leurs propres règles de confidentialité, sur lesquelles nous n'avons pas de contrôle.</p>
 <h2>6. Vos droits</h2>
 <p>Vous pouvez demander l'accès, la rectification, l'effacement de vos données ou vous opposer à leur traitement. Contactez-nous via nos réseaux ci-dessous. Vous pouvez aussi saisir l'autorité de protection des données de votre pays (en France, la CNIL).</p>
 {social_block("Nous contacter")}
@@ -342,23 +472,18 @@ c.style.display=c.textContent.toLowerCase().indexOf(v)>-1?'':'none';}});}});
 <h2>Signaler un problème</h2>
 <p>Vous avez repéré un faux compte, une faille ou un comportement suspect ? Écrivez-nous via l'un de nos comptes officiels ci-dessus, en décrivant le problème. Voir aussi notre <a href="/confidentialite">politique de confidentialité</a>.</p>
 """
-    write("/securite-du-compte", layout(f"Sécurité du compte | {NAME}", f"Sécurité du compte : nos engagements, comptes officiels et conseils pour protéger vos comptes.", "/securite-du-compte", security))
+    write("/securite-du-compte", layout(f"Sécurité du compte | {NAME}", "Sécurité du compte : nos engagements, comptes officiels et conseils pour protéger vos comptes.", "/securite-du-compte", security))
+
     write("/404", layout(f"Page introuvable | {NAME}", "Cette page n'existe pas.", "/404",
-                               '<h1>Page introuvable</h1><p><a href="/">Retour à l\'accueil</a></p>'))
+                         '<h1>Page introuvable</h1><p><a href="/">Retour à l\'accueil</a> · <a href="/tous-les-logos">Chercher un logo</a></p>'))
 
     # sitemap + robots
-    entries = "".join(
-        f"<url><loc>{DOMAIN}{u}</loc><lastmod>{site['lastmod']}</lastmod></url>" for u in urls
-    )
-    write("/sitemap.xml",
-          '<?xml version="1.0" encoding="UTF-8"?>'
+    entries = "".join(f"<url><loc>{DOMAIN}{u}</loc><lastmod>{site['lastmod']}</lastmod></url>" for u in urls)
+    write("/sitemap.xml", '<?xml version="1.0" encoding="UTF-8"?>'
           '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + entries + "</urlset>")
     write("/robots.txt", f"User-agent: *\nAllow: /\n\nSitemap: {DOMAIN}/sitemap.xml\n")
 
-    print(f"OK : {len(urls)} pages générées dans {DIST}")
-    for key in ("bot_url", "app_url", "github_url"):
-        if not site.get(key):
-            print(f"Astuce : {key} est vide dans site.json (le lien n'est pas affiché).", file=sys.stderr)
+    print(f"OK : {len(urls)} pages, {len(logos)} logos, {len(categories)} catégories dans {DIST}")
 
 
 if __name__ == "__main__":

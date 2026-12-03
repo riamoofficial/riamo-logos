@@ -21,7 +21,7 @@ logos = json.loads((ROOT / "logos.json").read_text(encoding="utf-8"))
 DOMAIN = site["domain"].rstrip("/")
 NAME = site["name"]
 SOCIAL = site.get("social", {})
-_vb = (ROOT / "static" / "logo-wordmark-blanc.svg").read_text(encoding="utf-8")
+_vb = (ROOT / "logo-wordmark-blanc.svg").read_text(encoding="utf-8")
 BRAND_W = round(float(__import__("re").search(r'viewBox="0 0 ([\d.]+) 64"', _vb).group(1)) * 38 / 64)
 
 
@@ -69,6 +69,16 @@ def logo_svg(logo):
 categories = sorted({l["category"] for l in logos})
 
 
+HAS_OG = (ROOT / "og-image.png").exists()
+HAS_LOGO_PNG = (ROOT / "logo-512.png").exists()
+OG_META = (
+    f'<meta property="og:image" content="{DOMAIN}/og-image.png">\n'
+    '<meta property="og:image:width" content="1200">\n<meta property="og:image:height" content="630">\n'
+    '<meta name="twitter:card" content="summary_large_image">'
+    if HAS_OG else '<meta name="twitter:card" content="summary">'
+)
+
+
 def layout(title, desc, path, body, extra_head=""):
     url = f"{DOMAIN}{path}"
     cat_links = "".join(
@@ -87,10 +97,7 @@ def layout(title, desc, path, body, extra_head=""):
 <meta property="og:title" content="{escape(title)}">
 <meta property="og:description" content="{escape(desc)}">
 <meta property="og:url" content="{url}">
-<meta property="og:image" content="{DOMAIN}/og-image.png">
-<meta property="og:image:width" content="1200">
-<meta property="og:image:height" content="630">
-<meta name="twitter:card" content="summary_large_image">
+{OG_META}
 <link rel="stylesheet" href="/style.css">
 {extra_head}
 </head>
@@ -170,9 +177,10 @@ def main():
     if DIST.exists():
         shutil.rmtree(DIST)
     DIST.mkdir()
-    shutil.copy(ROOT / "static" / "style.css", DIST / "style.css")
+    shutil.copy(ROOT / "style.css", DIST / "style.css")
     for fname in ("favicon.svg", "logo.svg", "logo-512.png", "logo-wordmark.svg", "logo-wordmark-blanc.svg", "logo-wordmark.png", "og-image.png"):
-        shutil.copy(ROOT / "static" / fname, DIST / fname)
+        if (ROOT / fname).exists():  # les PNG sont facultatifs
+            shutil.copy(ROOT / fname, DIST / fname)
 
     urls = ["/", "/a-propos", "/confidentialite", "/securite-du-compte"]
 
@@ -210,7 +218,7 @@ document.querySelectorAll('.card').forEach(function(c){{
 c.style.display=c.textContent.toLowerCase().indexOf(v)>-1?'':'none';}});}});
 </script>
 """
-    org = ("<script type=\"application/ld+json\">" + json.dumps({"@context": "https://schema.org", "@type": "Organization", "name": NAME, "url": DOMAIN + "/", "logo": DOMAIN + "/logo-512.png", "sameAs": list(SOCIAL.values())}, ensure_ascii=False) + "</script>")
+    org = ("<script type=\"application/ld+json\">" + json.dumps({"@context": "https://schema.org", "@type": "Organization", "name": NAME, "url": DOMAIN + "/", "logo": DOMAIN + ("/logo-512.png" if HAS_LOGO_PNG else "/logo.svg"), "sameAs": list(SOCIAL.values())}, ensure_ascii=False) + "</script>")
     write("/index.html", layout(f"{NAME} : logos à télécharger en SVG", site["description"], "/", home, org))
 
     # Catégories
